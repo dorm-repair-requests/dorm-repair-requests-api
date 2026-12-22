@@ -387,6 +387,77 @@ router.patch("/:id/assign", auth, requireRole("manager"), async (req, res, next)
   }
 });
 
+router.patch("/:id/status", auth, requireRole("manager", "technician"), async (req, res, next) => {
+  const connection = await pool.getConnection();
+
+  try {
+    if (!/^\d+$/.test(String(req.params.id))) {
+      throw new ValidationError("Request id must be a number.");
+    }
+
+    const nextStatus = req.body.status;
+    await connection.beginTransaction();
+
+    const [requestRows] = await connection.execute(
+      "SELECT * FROM requests WHERE id = ? LIMIT 1 FOR UPDATE",
+      [Number(req.params.id)]
+    );
+    const request = requestRows[0];
+
+    if (!request) {
+      throw new NotFoundError("Request not found.");
+    }
+
+    if (req.user.role === "technician" &&
+        request.technician_id !== req.user.id) {
+      throw new ForbiddenError(
+        "You are not assigned to this request."
+      );
+    }
+
+    const allowedTransition =
+      (request.status === "Assigned" && nextStatus === "In progress") ||
+      (request.status === "In progress" && nextStatus === "Done");
+
+    if (!allowedTransition) {
+      throw new ConflictError("Invalid transition.");
+    }
+
+    await connection.execute(
+      `UPDATE requests
+       SET status = ?, updated_at = UTC_TIMESTAMP()
+       WHERE id = ?`,
+      [nextStatus, request.id]
+    );
+
+    await connection.execute(
+      `INSERT INTO status_history
+       (request_id, old_status, status, changed_by)
+       VALUES (?, ?, ?, ?)`,
+      [request.id, request.status, nextStatus, req.user.id]
+    );
+
+    await connection.execute(
+      `INSERT INTO notifications
+       (user_id, request_id, type, text)
+       VALUES (?, ?, 'status_changed', ?)`,
+      [
+        request.student_id,
+        request.id,
+        `Your request ${requestCode(request.id)} is now ${nextStatus}.`
+      ]
+    );
+
+    await connection.commit();
+    res.json(await fullRequest(request.id));
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
+  }
+});
+
 router.post("/", auth, requireRole("student"), async (req, res, next) => {
   const connection = await pool.getConnection();
 
