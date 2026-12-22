@@ -12,6 +12,7 @@ app.use(express.json());
 
 app.use("/api/auth", require("./routes/auth.routes"));
 app.use("/api/requests", require("./routes/requests.routes"));
+app.use("/api/users", require("./routes/users.routes"));
 
 app.use((req, res, next) => {
   next(new NotFoundError("Route not found."));
