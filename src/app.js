@@ -5,8 +5,12 @@ const { NotFoundError } = require("./utils/errors");
 
 const app = express();
 
-app.use(cors());
+app.use(cors({
+  origin: process.env.CORS_ORIGIN || "http://localhost:5500"
+}));
 app.use(express.json());
+
+app.use("/api/auth", require("./routes/auth.routes"));
 
 app.use((req, res, next) => {
   next(new NotFoundError("Route not found."));
