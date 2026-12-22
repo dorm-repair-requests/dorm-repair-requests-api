@@ -1,7 +1,11 @@
 const express = require("express");
 const pool = require("../config/db");
 const { auth, requireRole } = require("../middleware/auth");
-const { ValidationError } = require("../utils/errors");
+const {
+  ValidationError,
+  ForbiddenError,
+  NotFoundError
+} = require("../utils/errors");
 
 const router = express.Router();
 
@@ -145,6 +149,100 @@ router.get("/", auth, async (req, res, next) => {
       page,
       limit,
       total: countRows[0].total
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/open", auth, requireRole("manager", "technician"), async (req, res, next) => {
+  try {
+    const conditions = ["r.status <> 'Done'"];
+    const parameters = [];
+
+    if (req.user.role === "technician") {
+      conditions.push("r.technician_id = ?");
+      parameters.push(req.user.id);
+    }
+
+    const [rows] = await pool.execute(
+      `SELECT r.id, r.room_number, r.problem_type, r.priority, r.status,
+              r.technician_id, t.name AS technician_name,
+              r.estimated_time, r.created_at, r.updated_at
+       FROM requests r
+       LEFT JOIN users t ON t.id = r.technician_id
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY CASE r.priority WHEN 'urgent' THEN 0 ELSE 1 END,
+                r.created_at ASC,
+                r.id ASC`,
+      parameters
+    );
+
+    res.json({
+      data: rows.map(listItem),
+      page: 1,
+      limit: rows.length,
+      total: rows.length
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/:id", auth, async (req, res, next) => {
+  try {
+    if (!/^\d+$/.test(String(req.params.id))) {
+      throw new ValidationError("Request id must be a number.");
+    }
+
+    const [requestRows] = await pool.execute(
+      `SELECT r.*, s.name AS student_name,
+              t.name AS technician_name
+       FROM requests r
+       JOIN users s ON s.id = r.student_id
+       LEFT JOIN users t ON t.id = r.technician_id
+       WHERE r.id = ?
+       LIMIT 1`,
+      [Number(req.params.id)]
+    );
+
+    const request = requestRows[0];
+
+    if (!request) {
+      throw new NotFoundError("Request not found.");
+    }
+
+    if (req.user.role === "student" && request.student_id !== req.user.id) {
+      throw new ForbiddenError("Forbidden.");
+    }
+
+    const [historyRows] = await pool.execute(
+      `SELECT h.status, h.changed_at, u.name AS changed_by
+       FROM status_history h
+       JOIN users u ON u.id = h.changed_by
+       WHERE h.request_id = ?
+       ORDER BY h.changed_at ASC, h.id ASC`,
+      [request.id]
+    );
+
+    res.json({
+      ...listItem({
+        ...request,
+        technician_name: request.technician_name
+      }),
+      student: {
+        id: request.student_id,
+        name: request.student_name
+      },
+      description: request.description,
+      photoUrl: request.photo_path ? `/uploads/${request.photo_path}` : null,
+      confirmedByStudent: Boolean(request.confirmed_by_student),
+      rating: request.rating,
+      history: historyRows.map(history => ({
+        status: history.status,
+        changedBy: history.changed_by,
+        changedAt: utcIso(history.changed_at)
+      }))
     });
   } catch (error) {
     next(error);
