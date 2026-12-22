@@ -7,7 +7,10 @@ const { NotFoundError } = require("./utils/errors");
 const app = express();
 
 app.use(cors({
-  origin: process.env.CORS_ORIGIN || "http://localhost:5500"
+  origin: process.env.CORS_ORIGIN || "http://localhost:5500",
+  methods: ["GET", "POST", "PATCH", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+  optionsSuccessStatus: 204
 }));
 app.use(express.json());
 app.use("/uploads", express.static(
