@@ -6,6 +6,7 @@ const {
   ValidationError,
   UnauthorizedError
 } = require("../utils/errors");
+const { auth } = require("../middleware/auth");
 
 const router = express.Router();
 
@@ -53,6 +54,33 @@ router.post("/login", async (req, res, next) => {
         role: user.role,
         roomNumber: user.room_number
       }
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/me", auth, async (req, res, next) => {
+  try {
+    const [rows] = await pool.execute(
+      `SELECT id, name, role, room_number
+       FROM users
+       WHERE id = ?
+       LIMIT 1`,
+      [req.user.id]
+    );
+
+    const user = rows[0];
+
+    if (!user) {
+      throw new UnauthorizedError("Unauthorized.");
+    }
+
+    res.json({
+      id: user.id,
+      name: user.name,
+      role: user.role,
+      roomNumber: user.room_number
     });
   } catch (error) {
     next(error);
