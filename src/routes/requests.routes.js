@@ -1,6 +1,8 @@
 const express = require("express");
+const fs = require("fs");
 const pool = require("../config/db");
 const { auth, requireRole } = require("../middleware/auth");
+const { upload, verifyImage } = require("../middleware/upload");
 const {
   ValidationError,
   ForbiddenError,
@@ -813,8 +815,9 @@ router.post("/:id/messages", auth, async (req, res, next) => {
   }
 });
 
-router.post("/", auth, requireRole("student"), async (req, res, next) => {
+router.post("/", auth, requireRole("student"), upload.single("photo"), verifyImage, async (req, res, next) => {
   const connection = await pool.getConnection();
+  let committed = false;
 
   try {
     const roomNumber = typeof req.body.roomNumber === "string"
@@ -837,6 +840,7 @@ router.post("/", auth, requireRole("student"), async (req, res, next) => {
     }
 
     if (Object.keys(fields).length > 0) {
+      if (req.file) fs.unlinkSync(req.file.path);
       throw new ValidationError("Invalid request data.", fields);
     }
 
@@ -844,9 +848,15 @@ router.post("/", auth, requireRole("student"), async (req, res, next) => {
 
     const [requestResult] = await connection.execute(
       `INSERT INTO requests
-       (student_id, room_number, problem_type, description)
-       VALUES (?, ?, ?, ?)`,
-      [req.user.id, roomNumber, problemType, description]
+       (student_id, room_number, problem_type, description, photo_path)
+       VALUES (?, ?, ?, ?, ?)`,
+      [
+        req.user.id,
+        roomNumber,
+        problemType,
+        description,
+        req.file ? req.file.filename : null
+      ]
     );
 
     const requestId = requestResult.insertId;
@@ -859,6 +869,7 @@ router.post("/", auth, requireRole("student"), async (req, res, next) => {
     );
 
     await connection.commit();
+    committed = true;
 
     const [rows] = await pool.execute(
       `SELECT id, room_number, problem_type, description, photo_path,
@@ -886,6 +897,13 @@ router.post("/", auth, requireRole("student"), async (req, res, next) => {
     });
   } catch (error) {
     await connection.rollback();
+    if (req.file && !committed) {
+      try {
+        fs.unlinkSync(req.file.path);
+      } catch {
+        // File may already have been removed.
+      }
+    }
     next(error);
   } finally {
     connection.release();

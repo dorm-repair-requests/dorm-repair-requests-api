@@ -1,5 +1,6 @@
 const express = require("express");
 const cors = require("cors");
+const path = require("path");
 const errorHandler = require("./middleware/errorHandler");
 const { NotFoundError } = require("./utils/errors");
 
@@ -9,6 +10,9 @@ app.use(cors({
   origin: process.env.CORS_ORIGIN || "http://localhost:5500"
 }));
 app.use(express.json());
+app.use("/uploads", express.static(
+  path.resolve(process.env.UPLOAD_DIR || "uploads")
+));
 
 app.use("/api/auth", require("./routes/auth.routes"));
 app.use("/api/requests", require("./routes/requests.routes"));
