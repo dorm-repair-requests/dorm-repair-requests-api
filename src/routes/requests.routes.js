@@ -4,7 +4,8 @@ const { auth, requireRole } = require("../middleware/auth");
 const {
   ValidationError,
   ForbiddenError,
-  NotFoundError
+  NotFoundError,
+  ConflictError
 } = require("../utils/errors");
 
 const router = express.Router();
@@ -287,6 +288,102 @@ router.patch("/:id/priority", auth, requireRole("manager"), async (req, res, nex
     res.json(await fullRequest(requestId));
   } catch (error) {
     next(error);
+  }
+});
+
+router.patch("/:id/assign", auth, requireRole("manager"), async (req, res, next) => {
+  const connection = await pool.getConnection();
+
+  try {
+    if (!/^\d+$/.test(String(req.params.id))) {
+      throw new ValidationError("Request id must be a number.");
+    }
+
+    const technicianId = Number(req.body.technicianId);
+    const estimatedTime = typeof req.body.estimatedTime === "string"
+      ? req.body.estimatedTime.trim()
+      : "";
+    const fields = {};
+
+    if (!Number.isInteger(technicianId) || technicianId < 1) {
+      fields.technicianId = "Required";
+    }
+
+    const estimatedDate = new Date(estimatedTime);
+    if (!estimatedTime || Number.isNaN(estimatedDate.getTime())) {
+      fields.estimatedTime = "Valid ISO 8601 date required";
+    }
+
+    if (Object.keys(fields).length > 0) {
+      throw new ValidationError("Invalid assignment.", fields);
+    }
+
+    await connection.beginTransaction();
+
+    const [technicianRows] = await connection.execute(
+      "SELECT id FROM users WHERE id = ? AND role = 'technician' LIMIT 1",
+      [technicianId]
+    );
+
+    if (!technicianRows[0]) {
+      throw new ValidationError(
+        "Technician does not exist.",
+        { technicianId: "Must be a technician" }
+      );
+    }
+
+    const [requestRows] = await connection.execute(
+      "SELECT * FROM requests WHERE id = ? LIMIT 1 FOR UPDATE",
+      [Number(req.params.id)]
+    );
+    const request = requestRows[0];
+
+    if (!request) {
+      throw new NotFoundError("Request not found.");
+    }
+    if (request.status === "Done") {
+      throw new ConflictError("A Done request cannot be assigned.");
+    }
+
+    const status = request.status === "Submitted"
+      ? "Assigned"
+      : request.status;
+
+    await connection.execute(
+      `UPDATE requests
+       SET technician_id = ?, estimated_time = ?, status = ?,
+           updated_at = UTC_TIMESTAMP()
+       WHERE id = ?`,
+      [technicianId, estimatedDate, status, request.id]
+    );
+
+    if (request.status === "Submitted") {
+      await connection.execute(
+        `INSERT INTO status_history
+         (request_id, old_status, status, changed_by)
+         VALUES (?, 'Submitted', 'Assigned', ?)`,
+        [request.id, req.user.id]
+      );
+
+      await connection.execute(
+        `INSERT INTO notifications
+         (user_id, request_id, type, text)
+         VALUES (?, ?, 'assigned', ?)`,
+        [
+          request.student_id,
+          request.id,
+          `A technician was assigned to your request ${requestCode(request.id)}.`
+        ]
+      );
+    }
+
+    await connection.commit();
+    res.json(await fullRequest(request.id));
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
   }
 });
 
