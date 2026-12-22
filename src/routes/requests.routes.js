@@ -458,6 +458,44 @@ router.patch("/:id/status", auth, requireRole("manager", "technician"), async (r
   }
 });
 
+router.post("/:id/confirm", auth, requireRole("student"), async (req, res, next) => {
+  try {
+    if (!/^\d+$/.test(String(req.params.id))) {
+      throw new ValidationError("Request id must be a number.");
+    }
+
+    const requestId = Number(req.params.id);
+    const [requestRows] = await pool.execute(
+      "SELECT id, student_id, status FROM requests WHERE id = ? LIMIT 1",
+      [requestId]
+    );
+    const request = requestRows[0];
+
+    if (!request) {
+      throw new NotFoundError("Request not found.");
+    }
+    if (request.student_id !== req.user.id) {
+      throw new ForbiddenError("Forbidden.");
+    }
+    if (request.status !== "Done") {
+      throw new ConflictError(
+        "The request must be Done before confirmation."
+      );
+    }
+
+    await pool.execute(
+      `UPDATE requests
+       SET confirmed_by_student = 1, updated_at = UTC_TIMESTAMP()
+       WHERE id = ?`,
+      [requestId]
+    );
+
+    res.json(await fullRequest(requestId));
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post("/", auth, requireRole("student"), async (req, res, next) => {
   const connection = await pool.getConnection();
 
