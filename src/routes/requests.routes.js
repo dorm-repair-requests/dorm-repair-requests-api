@@ -20,6 +20,137 @@ function utcIso(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
+function positiveInteger(value, defaultValue) {
+  if (value === undefined) return defaultValue;
+  if (!/^\\d+$/.test(String(value))) return null;
+
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number >= 1 ? number : null;
+}
+
+function listItem(row) {
+  return {
+    id: row.id,
+    code: requestCode(row.id),
+    roomNumber: row.room_number,
+    problemType: row.problem_type,
+    priority: row.priority,
+    status: row.status,
+    technician: row.technician_id
+      ? { id: row.technician_id, name: row.technician_name }
+      : null,
+    estimatedTime: utcIso(row.estimated_time),
+    createdAt: utcIso(row.created_at),
+    updatedAt: utcIso(row.updated_at)
+  };
+}
+
+router.get("/", auth, async (req, res, next) => {
+  try {
+    const fields = {};
+    const status = req.query.status;
+    const priority = req.query.priority;
+    const problemType = req.query.problemType;
+
+    if (status !== undefined &&
+        !["Submitted", "Assigned", "In progress", "Done"].includes(status)) {
+      fields.status = "Invalid status";
+    }
+    if (priority !== undefined &&
+        !["normal", "urgent"].includes(priority)) {
+      fields.priority = "Must be normal or urgent";
+    }
+    if (problemType !== undefined &&
+        !["plumbing", "electrical"].includes(problemType)) {
+      fields.problemType = "Must be plumbing or electrical";
+    }
+
+    let page = positiveInteger(req.query.page, 1);
+    let limit = positiveInteger(req.query.limit, 20);
+
+    if (page === null) fields.page = "Positive integer";
+    if (limit === null) fields.limit = "Positive integer";
+
+    if (Object.keys(fields).length > 0) {
+      throw new ValidationError("Invalid request query.", fields);
+    }
+
+    if (limit > 100) limit = 100;
+
+    const conditions = [];
+    const parameters = [];
+
+    if (req.user.role === "student") {
+      conditions.push("r.student_id = ?");
+      parameters.push(req.user.id);
+    }
+
+    if (status !== undefined) {
+      conditions.push("r.status = ?");
+      parameters.push(status);
+    }
+    if (priority !== undefined) {
+      conditions.push("r.priority = ?");
+      parameters.push(priority);
+    }
+    if (problemType !== undefined) {
+      conditions.push("r.problem_type = ?");
+      parameters.push(problemType);
+    }
+
+    if (req.query.q !== undefined) {
+      const query = String(req.query.q).trim();
+
+      if (query) {
+        const requestCodeMatch =
+          query.match(/^DF-(\d+)$/i) ||
+          query.match(/^(\d+)$/);
+
+        conditions.push(
+          "(r.room_number LIKE ? OR r.problem_type LIKE ? OR r.id = ?)"
+        );
+        parameters.push(
+          `%${query}%`,
+          `%${query}%`,
+          requestCodeMatch ? Number(requestCodeMatch[1]) : -1
+        );
+      }
+    }
+
+    const where = conditions.length > 0
+      ? `WHERE ${conditions.join(" AND ")}`
+      : "";
+
+    const [countRows] = await pool.execute(
+      `SELECT COUNT(*) AS total
+       FROM requests r
+       ${where}`,
+      parameters
+    );
+
+    const [rows] = await pool.execute(
+      `SELECT r.id, r.room_number, r.problem_type, r.priority, r.status,
+              r.technician_id, t.name AS technician_name,
+              r.estimated_time, r.created_at, r.updated_at
+       FROM requests r
+       LEFT JOIN users t ON t.id = r.technician_id
+       ${where}
+       ORDER BY r.created_at DESC, r.id DESC
+       LIMIT ? OFFSET ?`,
+      [...parameters, limit, (page - 1) * limit]
+    );
+
+    res.json({
+      data: rows.map(listItem),
+      page,
+      limit,
+      total: countRows[0].total
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post("/", auth, requireRole("student"), async (req, res, next) => {
   const connection = await pool.getConnection();
 
