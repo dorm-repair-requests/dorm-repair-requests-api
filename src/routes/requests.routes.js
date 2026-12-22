@@ -638,6 +638,181 @@ router.post("/:id/reopen", auth, requireRole("student"), async (req, res, next) 
   }
 });
 
+async function requireMessageAccess(requestId, user) {
+  const [requestRows] = await pool.execute(
+    "SELECT id, student_id, technician_id FROM requests WHERE id = ? LIMIT 1",
+    [requestId]
+  );
+  const request = requestRows[0];
+
+  if (!request) {
+    throw new NotFoundError("Request not found.");
+  }
+  if (user.role === "student" && request.student_id !== user.id) {
+    throw new ForbiddenError("Forbidden.");
+  }
+
+  return request;
+}
+
+router.get("/:id/messages", auth, async (req, res, next) => {
+  try {
+    if (!/^\d+$/.test(String(req.params.id))) {
+      throw new ValidationError("Request id must be a number.");
+    }
+
+    const requestId = Number(req.params.id);
+    await requireMessageAccess(requestId, req.user);
+
+    let after;
+    if (req.query.after !== undefined) {
+      if (!/^\d+$/.test(String(req.query.after))) {
+        throw new ValidationError("after must be a message id.");
+      }
+      after = Number(req.query.after);
+    }
+
+    const conditions = ["m.request_id = ?"];
+    const parameters = [requestId];
+
+    if (after !== undefined) {
+      conditions.push("m.id > ?");
+      parameters.push(after);
+    }
+
+    const [rows] = await pool.execute(
+      `SELECT m.id, m.request_id, m.sender_id, m.text, m.created_at,
+              u.name AS sender_name, u.role AS sender_role
+       FROM messages m
+       JOIN users u ON u.id = m.sender_id
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY m.id ASC`,
+      parameters
+    );
+
+    res.json({
+      data: rows.map(message => ({
+        id: message.id,
+        requestId: message.request_id,
+        sender: {
+          id: message.sender_id,
+          name: message.sender_name,
+          role: message.sender_role
+        },
+        text: message.text,
+        createdAt: utcIso(message.created_at)
+      }))
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/:id/messages", auth, async (req, res, next) => {
+  const connection = await pool.getConnection();
+
+  try {
+    if (!/^\d+$/.test(String(req.params.id))) {
+      throw new ValidationError("Request id must be a number.");
+    }
+
+    const text = typeof req.body.text === "string"
+      ? req.body.text.trim()
+      : "";
+
+    if (text.length < 1 || text.length > 500) {
+      throw new ValidationError(
+        "Message must be 1 to 500 characters.",
+        { text: "Must be 1 to 500 characters" }
+      );
+    }
+
+    const requestId = Number(req.params.id);
+    const request = await requireMessageAccess(requestId, req.user);
+
+    await connection.beginTransaction();
+
+    const [messageResult] = await connection.execute(
+      `INSERT INTO messages (request_id, sender_id, text)
+       VALUES (?, ?, ?)`,
+      [requestId, req.user.id, text]
+    );
+
+    if (req.user.role === "student") {
+      if (request.technician_id) {
+        await connection.execute(
+          `INSERT INTO notifications
+           (user_id, request_id, type, text)
+           VALUES (?, ?, 'new_message', ?)`,
+          [
+            request.technician_id,
+            requestId,
+            `New message on request ${requestCode(requestId)}.`
+          ]
+        );
+      }
+
+      const [managers] = await connection.execute(
+        "SELECT id FROM users WHERE role = 'manager'"
+      );
+
+      for (const manager of managers) {
+        await connection.execute(
+          `INSERT INTO notifications
+           (user_id, request_id, type, text)
+           VALUES (?, ?, 'new_message', ?)`,
+          [
+            manager.id,
+            requestId,
+            `New message on request ${requestCode(requestId)}.`
+          ]
+        );
+      }
+    } else {
+      await connection.execute(
+        `INSERT INTO notifications
+         (user_id, request_id, type, text)
+         VALUES (?, ?, 'new_message', ?)`,
+        [
+          request.student_id,
+          requestId,
+          `New message on your request ${requestCode(requestId)}.`
+        ]
+      );
+    }
+
+    await connection.commit();
+
+    const [messageRows] = await pool.execute(
+      `SELECT m.id, m.request_id, m.sender_id, m.text, m.created_at,
+              u.name AS sender_name, u.role AS sender_role
+       FROM messages m
+       JOIN users u ON u.id = m.sender_id
+       WHERE m.id = ?
+       LIMIT 1`,
+      [messageResult.insertId]
+    );
+    const message = messageRows[0];
+
+    res.status(201).json({
+      id: message.id,
+      requestId: message.request_id,
+      sender: {
+        id: message.sender_id,
+        name: message.sender_name,
+        role: message.sender_role
+      },
+      text: message.text,
+      createdAt: utcIso(message.created_at)
+    });
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
+  }
+});
+
 router.post("/", auth, requireRole("student"), async (req, res, next) => {
   const connection = await pool.getConnection();
 
