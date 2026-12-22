@@ -496,6 +496,148 @@ router.post("/:id/confirm", auth, requireRole("student"), async (req, res, next)
   }
 });
 
+router.post("/:id/rating", auth, requireRole("student"), async (req, res, next) => {
+  try {
+    if (!/^\d+$/.test(String(req.params.id))) {
+      throw new ValidationError("Request id must be a number.");
+    }
+
+    const rating = req.body.rating;
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      throw new ValidationError(
+        "Rating must be a whole number from 1 to 5.",
+        { rating: "Must be 1 to 5" }
+      );
+    }
+
+    const requestId = Number(req.params.id);
+    const [requestRows] = await pool.execute(
+      "SELECT id, student_id, confirmed_by_student FROM requests WHERE id = ? LIMIT 1",
+      [requestId]
+    );
+    const request = requestRows[0];
+
+    if (!request) {
+      throw new NotFoundError("Request not found.");
+    }
+    if (request.student_id !== req.user.id) {
+      throw new ForbiddenError("Forbidden.");
+    }
+    if (!request.confirmed_by_student) {
+      throw new ConflictError(
+        "The request must be confirmed before rating."
+      );
+    }
+
+    await pool.execute(
+      `UPDATE requests
+       SET rating = ?, updated_at = UTC_TIMESTAMP()
+       WHERE id = ?`,
+      [rating, requestId]
+    );
+
+    res.json(await fullRequest(requestId));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/:id/reopen", auth, requireRole("student"), async (req, res, next) => {
+  const connection = await pool.getConnection();
+
+  try {
+    if (!/^\d+$/.test(String(req.params.id))) {
+      throw new ValidationError("Request id must be a number.");
+    }
+
+    const reason = typeof req.body.reason === "string"
+      ? req.body.reason.trim()
+      : "";
+
+    if (reason.length > 500) {
+      throw new ValidationError(
+        "Reason must be 500 characters or less.",
+        { reason: "Maximum 500 characters" }
+      );
+    }
+
+    await connection.beginTransaction();
+
+    const [requestRows] = await connection.execute(
+      "SELECT * FROM requests WHERE id = ? LIMIT 1 FOR UPDATE",
+      [Number(req.params.id)]
+    );
+    const request = requestRows[0];
+
+    if (!request) {
+      throw new NotFoundError("Request not found.");
+    }
+    if (request.student_id !== req.user.id) {
+      throw new ForbiddenError("Forbidden.");
+    }
+    if (request.status !== "Done") {
+      throw new ConflictError(
+        "The request must be Done before reopening."
+      );
+    }
+
+    await connection.execute(
+      `UPDATE requests
+       SET status = 'Assigned',
+           confirmed_by_student = 0,
+           rating = NULL,
+           updated_at = UTC_TIMESTAMP()
+       WHERE id = ?`,
+      [request.id]
+    );
+
+    await connection.execute(
+      `INSERT INTO status_history
+       (request_id, old_status, status, changed_by, note)
+       VALUES (?, 'Done', 'Assigned', ?, ?)`,
+      [request.id, req.user.id, reason || null]
+    );
+
+    if (request.technician_id) {
+      await connection.execute(
+        `INSERT INTO notifications
+         (user_id, request_id, type, text)
+         VALUES (?, ?, 'reopened', ?)`,
+        [
+          request.technician_id,
+          request.id,
+          `Request ${requestCode(request.id)} was reopened.`
+        ]
+      );
+    }
+
+    const [managers] = await connection.execute(
+      "SELECT id FROM users WHERE role = 'manager'"
+    );
+
+    for (const manager of managers) {
+      await connection.execute(
+        `INSERT INTO notifications
+         (user_id, request_id, type, text)
+         VALUES (?, ?, 'reopened', ?)`,
+        [
+          manager.id,
+          request.id,
+          `Request ${requestCode(request.id)} was reopened.`
+        ]
+      );
+    }
+
+    await connection.commit();
+    res.json(await fullRequest(request.id));
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
+  }
+});
+
 router.post("/", auth, requireRole("student"), async (req, res, next) => {
   const connection = await pool.getConnection();
 
