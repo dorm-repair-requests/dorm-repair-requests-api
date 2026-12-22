@@ -49,6 +49,48 @@ function listItem(row) {
   };
 }
 
+async function fullRequest(id) {
+  const [requestRows] = await pool.execute(
+    `SELECT r.*, s.name AS student_name,
+            t.name AS technician_name
+     FROM requests r
+     JOIN users s ON s.id = r.student_id
+     LEFT JOIN users t ON t.id = r.technician_id
+     WHERE r.id = ?
+     LIMIT 1`,
+    [id]
+  );
+
+  const request = requestRows[0];
+  if (!request) return null;
+
+  const [historyRows] = await pool.execute(
+    `SELECT h.status, h.changed_at, u.name AS changed_by
+     FROM status_history h
+     JOIN users u ON u.id = h.changed_by
+     WHERE h.request_id = ?
+     ORDER BY h.changed_at ASC, h.id ASC`,
+    [request.id]
+  );
+
+  return {
+    ...listItem(request),
+    student: {
+      id: request.student_id,
+      name: request.student_name
+    },
+    description: request.description,
+    photoUrl: request.photo_path ? `/uploads/${request.photo_path}` : null,
+    confirmedByStudent: Boolean(request.confirmed_by_student),
+    rating: request.rating,
+    history: historyRows.map(history => ({
+      status: history.status,
+      changedBy: history.changed_by,
+      changedAt: utcIso(history.changed_at)
+    }))
+  };
+}
+
 router.get("/", auth, async (req, res, next) => {
   try {
     const fields = {};
@@ -196,54 +238,53 @@ router.get("/:id", auth, async (req, res, next) => {
     }
 
     const [requestRows] = await pool.execute(
-      `SELECT r.*, s.name AS student_name,
-              t.name AS technician_name
-       FROM requests r
-       JOIN users s ON s.id = r.student_id
-       LEFT JOIN users t ON t.id = r.technician_id
-       WHERE r.id = ?
-       LIMIT 1`,
+      "SELECT student_id FROM requests WHERE id = ? LIMIT 1",
       [Number(req.params.id)]
     );
+    const requestRow = requestRows[0];
 
-    const request = requestRows[0];
-
-    if (!request) {
-      throw new NotFoundError("Request not found.");
-    }
-
-    if (req.user.role === "student" && request.student_id !== req.user.id) {
+    if (!requestRow) throw new NotFoundError("Request not found.");
+    if (req.user.role === "student" && requestRow.student_id !== req.user.id) {
       throw new ForbiddenError("Forbidden.");
     }
 
-    const [historyRows] = await pool.execute(
-      `SELECT h.status, h.changed_at, u.name AS changed_by
-       FROM status_history h
-       JOIN users u ON u.id = h.changed_by
-       WHERE h.request_id = ?
-       ORDER BY h.changed_at ASC, h.id ASC`,
-      [request.id]
+    res.json(await fullRequest(Number(req.params.id)));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.patch("/:id/priority", auth, requireRole("manager"), async (req, res, next) => {
+  try {
+    if (!/^\d+$/.test(String(req.params.id))) {
+      throw new ValidationError("Request id must be a number.");
+    }
+
+    if (!["normal", "urgent"].includes(req.body.priority)) {
+      throw new ValidationError(
+        "Priority must be normal or urgent.",
+        { priority: "Must be normal or urgent" }
+      );
+    }
+
+    const requestId = Number(req.params.id);
+    const [requestRows] = await pool.execute(
+      "SELECT id FROM requests WHERE id = ? LIMIT 1",
+      [requestId]
     );
 
-    res.json({
-      ...listItem({
-        ...request,
-        technician_name: request.technician_name
-      }),
-      student: {
-        id: request.student_id,
-        name: request.student_name
-      },
-      description: request.description,
-      photoUrl: request.photo_path ? `/uploads/${request.photo_path}` : null,
-      confirmedByStudent: Boolean(request.confirmed_by_student),
-      rating: request.rating,
-      history: historyRows.map(history => ({
-        status: history.status,
-        changedBy: history.changed_by,
-        changedAt: utcIso(history.changed_at)
-      }))
-    });
+    if (!requestRows[0]) {
+      throw new NotFoundError("Request not found.");
+    }
+
+    await pool.execute(
+      `UPDATE requests
+       SET priority = ?, updated_at = UTC_TIMESTAMP()
+       WHERE id = ?`,
+      [req.body.priority, requestId]
+    );
+
+    res.json(await fullRequest(requestId));
   } catch (error) {
     next(error);
   }
