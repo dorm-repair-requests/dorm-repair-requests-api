@@ -1,0 +1,572 @@
+{
+  "info": {
+    "_postman_id": "a2b06682-e63e-4e50-a477-57f2f68bf201",
+    "name": "DormFix SaaS Phase 2",
+    "description": "SaaS coverage for signup with email verification, account limits, branding, manager billing, and platform dashboard/report/payment/plan management. Configure credentials and a verified manager. Set reportFrom and reportTo to valid YYYY-MM-DD dates. Configure dynamic KHQR merchant settings, or use KHQR_IMAGE_PATH and/or KHQR_PAYMENT_URL as fallbacks. Ensure there is no pending payment, set a valid checkout intent, and select a local JPG/PNG file for receipt upload. The cancel request is intentionally manual.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000/api" },
+    { "key": "managerName", "value": "Taylor Manager" },
+    { "key": "email", "value": "replace-with-a-unique-email@example.com" },
+    { "key": "password", "value": "ReplaceWithAStrongPassword123" },
+    { "key": "dormName", "value": "Maple House" },
+    { "key": "verificationToken", "value": "paste-the-64-character-token-from-email" },
+    { "key": "managerLogin", "value": "replace-with-manager-login" },
+    { "key": "managerPassword", "value": "ReplaceWithAManagerPassword123" },
+    { "key": "dormSlug", "value": "demo-dorm" },
+    { "key": "managerToken", "value": "" },
+    { "key": "platformEmail", "value": "replace-with-platform-admin-email" },
+    { "key": "platformPassword", "value": "ReplaceWithPlatformPassword123" },
+    { "key": "platformToken", "value": "" },
+    { "key": "reportFrom", "value": "2026-01-01" },
+    { "key": "reportTo", "value": "2026-12-31" },
+    { "key": "planCode", "value": "pro" },
+    { "key": "planId", "value": "2" },
+    { "key": "months", "value": "12" },
+    { "key": "checkoutIntent", "value": "upgrade" },
+    { "key": "paymentId", "value": "" },
+    { "key": "paymentReviewStatus", "value": "approved" },
+    { "key": "rejectReason", "value": "Receipt could not be matched to the payment." }
+  ],
+  "item": [
+    {
+      "name": "GET plans",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/plans"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Returns active plans', function () {",
+            "  pm.response.to.have.status(200);",
+            "  const body = pm.response.json();",
+            "  pm.expect(body.data.some((plan) => plan.code === 'free_trial')).to.eql(true);",
+            "  pm.expect(body.data.find((plan) => plan.code === 'pro').prices.some((price) => price.months === 12 && price.priceUsd === 190)).to.eql(true);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "POST sign up for free trial",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"managerName\": \"{{managerName}}\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"dormName\": \"{{dormName}}\",\n  \"planCode\": \"free_trial\"\n}"
+        },
+        "url": "{{baseUrl}}/signup"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Creates a pending account and sends verification', function () {",
+            "  pm.response.to.have.status(202);",
+            "  const body = pm.response.json();",
+            "  pm.expect(body.expiresInHours).to.eql(24);",
+            "  pm.expect(body.dormSlug).to.be.a('string').and.not.empty;",
+            "  pm.expect(body).to.not.have.property('token');",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "POST verify email",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"token\": \"{{verificationToken}}\"\n}"
+        },
+        "url": "{{baseUrl}}/auth/verify-email"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Activates the verified free trial', function () {",
+            "  pm.response.to.have.status(200);",
+            "  pm.expect(pm.response.json().dormSlug).to.be.a('string').and.not.empty;",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "POST resend verification",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\"\n}"
+        },
+        "url": "{{baseUrl}}/auth/resend-verification"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Does not reveal whether a pending account exists', function () {",
+            "  pm.response.to.have.status(202);",
+            "  pm.expect(pm.response.json().message).to.include('If a pending account exists');",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "POST manager login",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"login\": \"{{managerLogin}}\",\n  \"password\": \"{{managerPassword}}\",\n  \"dormSlug\": \"{{dormSlug}}\"\n}"
+        },
+        "url": "{{baseUrl}}/auth/login"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Manager login returns a token', function () {",
+            "  pm.response.to.have.status(200);",
+            "  const body = pm.response.json();",
+            "  pm.expect(body.token).to.be.a('string').and.not.empty;",
+            "  pm.expect(body.user.role).to.eql('manager');",
+            "  pm.collectionVariables.set('managerToken', body.token);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "POST platform admin login",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{platformEmail}}\",\n  \"password\": \"{{platformPassword}}\"\n}"
+        },
+        "url": "{{baseUrl}}/auth/platform-login"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Platform admin login returns a platform token', function () {",
+            "  pm.response.to.have.status(200);",
+            "  const body = pm.response.json();",
+            "  pm.expect(body.token).to.be.a('string').and.not.empty;",
+            "  pm.expect(body.user.role).to.eql('platform_admin');",
+            "  pm.collectionVariables.set('platformToken', body.token);",
+            "});"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Platform plans",
+      "item": [
+        {
+          "name": "GET managed plans",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{platformToken}}" }],
+            "url": "{{baseUrl}}/platform/plans"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Returns managed plans and prices', function () {",
+                "  pm.response.to.have.status(200);",
+                "  const plans = pm.response.json().data;",
+                "  pm.expect(plans).to.be.an('array').and.not.empty;",
+                "  pm.expect(plans[0]).to.have.property('maxStudents');",
+                "  pm.expect(plans[0]).to.have.property('features');",
+                "  pm.expect(plans[0]).to.have.property('prices');",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "GET platform dashboard",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{platformToken}}" }],
+            "url": "{{baseUrl}}/platform/dashboard"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Returns aggregate platform dashboard', function () {",
+                "  pm.response.to.have.status(200);",
+                "  const body = pm.response.json().data;",
+                "  pm.expect(body).to.have.property('dorms');",
+                "  pm.expect(body).to.have.property('paymentsPendingReview');",
+                "  pm.expect(body).to.have.property('monthlyApprovedIncomeUsd');",
+                "});"
+              ]
+            }
+          }]
+        }
+      ]
+    },
+    {
+      "name": "Platform reports",
+      "item": [
+        {
+          "name": "GET platform reports",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{platformToken}}" }],
+            "url": "{{baseUrl}}/platform/reports?from={{reportFrom}}&to={{reportTo}}"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Returns date-filtered platform reports', function () {",
+                "  pm.response.to.have.status(200);",
+                "  const data = pm.response.json().data;",
+                "  pm.expect(data.from).to.eql(pm.collectionVariables.get('reportFrom'));",
+                "  pm.expect(data.to).to.eql(pm.collectionVariables.get('reportTo'));",
+                "  pm.expect(data.revenuePayments).to.have.property('monthlyRevenue');",
+                "  pm.expect(data.dormSubscription).to.have.property('expiriesMonthly');",
+                "  pm.expect(data.planUsage).to.be.an('array');",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "GET platform report CSV",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{platformToken}}" }],
+            "url": "{{baseUrl}}/platform/reports/export.csv?report=revenue_payments&from={{reportFrom}}&to={{reportTo}}"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Exports the selected platform report as CSV', function () {",
+                "  pm.response.to.have.status(200);",
+                "  pm.expect(pm.response.headers.get('Content-Type')).to.include('text/csv');",
+                "  pm.expect(pm.response.headers.get('Content-Disposition')).to.include('dormfix-revenue_payments-');",
+                "  pm.expect(pm.response.text()).to.include('approved_revenue');",
+                "});"
+              ]
+            }
+          }]
+        }
+      ]
+    },
+    {
+      "name": "Manager billing",
+      "item": [
+        {
+          "name": "GET billing summary",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{managerToken}}" }],
+            "url": "{{baseUrl}}/billing"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Billing summary includes plan choices and payment history', function () {",
+                "  pm.response.to.have.status(200);",
+                "  const body = pm.response.json();",
+                "  pm.expect(body).to.have.property('subscription');",
+                "  if (body.paymentUrl) {",
+                "    pm.expect(body.paymentUrl).to.match(/^https:\\/\\//);",
+                "  }",
+                "  pm.expect(body.plans).to.be.an('array');",
+                "  pm.expect(body.payments).to.be.an('array');",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "GET legacy static KHQR image (optional)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{managerToken}}" }],
+            "url": "{{baseUrl}}/billing/khqr"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Legacy static KHQR is private when configured', function () {",
+                "  pm.expect([200, 503]).to.include(pm.response.code);",
+                "  if (pm.response.code === 200) {",
+                "    pm.expect(pm.response.headers.get('Content-Type')).to.match(/^image\\/(png|jpeg)/);",
+                "    pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+                "  } else {",
+                "    pm.expect(pm.response.json().error).to.eql('PAYMENT_NOT_CONFIGURED');",
+                "  }",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "POST create checkout",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{managerToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planCode\": \"{{planCode}}\",\n  \"months\": {{months}},\n  \"intent\": \"{{checkoutIntent}}\",\n  \"amountUsd\": 0.01\n}"
+            },
+            "url": "{{baseUrl}}/billing/checkout"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Checkout returns a server-calculated payment quote', function () {",
+                "  pm.response.to.have.status(201);",
+                "  const body = pm.response.json();",
+                "  pm.expect(body.paymentId).to.be.a('number');",
+                "  pm.expect(body.subscriptionId).to.be.a('number');",
+                "  pm.expect(body.amountUsd).to.be.a('string');",
+                "  pm.expect(Number(body.listPriceUsd)).to.be.above(0);",
+                "  pm.expect(body.status).to.eql('awaiting_receipt');",
+                "  pm.collectionVariables.set('paymentId', String(body.paymentId));",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "GET payment-specific KHQR",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{managerToken}}" }],
+            "url": "{{baseUrl}}/billing/payments/{{paymentId}}/khqr"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Checkout returns a private payment-specific KHQR image', function () {",
+                "  pm.response.to.have.status(200);",
+                "  pm.expect(pm.response.headers.get('Content-Type')).to.match(/^image\\/(png|jpeg)/);",
+                "  pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+                "  pm.expect(pm.response.headers.get('X-KHQR-Mode')).to.be.oneOf(['dynamic', 'static']);",
+                "  if (pm.response.headers.get('X-KHQR-Mode') === 'dynamic') {",
+                "    pm.expect(Number(pm.response.headers.get('X-KHQR-Expires-At'))).to.be.above(Date.now());",
+                "  }",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "POST upload receipt (select a local file)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{managerToken}}" }],
+            "body": {
+              "mode": "formdata",
+              "formdata": [{ "key": "receipt", "type": "file" }]
+            },
+            "url": "{{baseUrl}}/billing/payments/{{paymentId}}/receipt"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Receipt upload enters payment review', function () {",
+                "  pm.response.to.have.status(202);",
+                "  pm.expect(pm.response.json().status).to.eql('pending_review');",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "GET manager receipt",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{managerToken}}" }],
+            "url": "{{baseUrl}}/billing/payments/{{paymentId}}/receipt"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Manager can retrieve only an uploaded dorm receipt', function () {",
+                "  pm.response.to.have.status(200);",
+                "  pm.expect(pm.response.headers.get('Content-Type')).to.match(/^image\\/(png|jpeg)/);",
+                "  pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "POST cancel at period end (manual)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{managerToken}}" }],
+            "url": "{{baseUrl}}/billing/cancel",
+            "description": "Run only when you intend to schedule cancellation for this dorm's current subscription."
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Cancellation is scheduled without deleting dorm data', function () {",
+                "  pm.response.to.have.status(200);",
+                "  const body = pm.response.json();",
+                "  pm.expect(body.cancelAtPeriodEnd).to.eql(true);",
+                "  pm.expect(body.endsAt).to.be.a('string').and.not.empty;",
+                "});"
+              ]
+            }
+          }]
+        }
+      ]
+    },
+    {
+      "name": "Platform payment review",
+      "item": [
+        {
+          "name": "GET pending payments",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{platformToken}}" }],
+            "url": "{{baseUrl}}/platform/payments?status=pending_review"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Platform owner can list pending payments', function () {",
+                "  pm.response.to.have.status(200);",
+                "  pm.expect(pm.response.json().data).to.be.an('array');",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "GET platform receipt",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{platformToken}}" }],
+            "url": "{{baseUrl}}/platform/payments/{{paymentId}}/receipt"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Platform owner can retrieve a payment receipt privately', function () {",
+                "  pm.response.to.have.status(200);",
+                "  pm.expect(pm.response.headers.get('Content-Type')).to.match(/^image\\/(png|jpeg)/);",
+                "  pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "PATCH review payment",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{platformToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"{{paymentReviewStatus}}\",\n  \"rejectReason\": \"{{rejectReason}}\"\n}"
+            },
+            "url": "{{baseUrl}}/platform/payments/{{paymentId}}"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Platform owner can approve or reject a pending receipt', function () {",
+                "  pm.response.to.have.status(200);",
+                "  pm.expect(pm.response.json().status).to.eql(pm.collectionVariables.get('paymentReviewStatus'));",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "PATCH duplicate payment review",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{platformToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"{{paymentReviewStatus}}\",\n  \"rejectReason\": \"{{rejectReason}}\"\n}"
+            },
+            "url": "{{baseUrl}}/platform/payments/{{paymentId}}",
+            "description": "Run after PATCH review payment to verify a payment cannot be reviewed twice."
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('A reviewed payment cannot be reviewed again', function () {",
+                "  pm.response.to.have.status(409);",
+                "  pm.expect(pm.response.json().error).to.eql('PAYMENT_ALREADY_REVIEWED');",
+                "});"
+              ]
+            }
+          }]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,169 @@
+{
+  "info": {
+    "name": "DormFix Request Completion",
+    "description": "Run in order against a Done, unconfirmed, unrated request owned by the studentToken user. Set baseUrl, studentToken, and requestId before running.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{studentToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "Confirm completed request",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/requests/{{requestId}}/confirm"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Confirmation succeeds\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().confirmedByStudent).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Submit rating",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"rating\": 5\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": "{{baseUrl}}/requests/{{requestId}}/rating"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Rating succeeds\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().rating).to.eql(5);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject duplicate rating",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"rating\": 4\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": "{{baseUrl}}/requests/{{requestId}}/rating"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"A second rating is rejected\", function () {",
+              "  pm.response.to.have.status(409);",
+              "  pm.expect(pm.response.json().error).to.eql(\"RATING_ALREADY_SUBMITTED\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reopen completed request",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"reason\": \"The problem returned after repair.\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": "{{baseUrl}}/requests/{{requestId}}/reopen"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Reopen restores the request and records the reason\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  const request = pm.response.json();",
+              "  pm.expect(request.status).to.eql(\"Assigned\");",
+              "  pm.expect(request.confirmedByStudent).to.eql(false);",
+              "  pm.expect(request.rating).to.eql(null);",
+              "  pm.expect(request.history.some(function (entry) {",
+              "    return entry.type === \"status\" && entry.status === \"Assigned\" && entry.note === \"The problem returned after repair.\";",
+              "  })).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000/api"
+    },
+    {
+      "key": "studentToken",
+      "value": ""
+    },
+    {
+      "key": "requestId",
+      "value": ""
+    }
+  ]
+}
