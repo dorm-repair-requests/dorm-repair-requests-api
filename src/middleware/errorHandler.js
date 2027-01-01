@@ -1,48 +1,36 @@
-const { AppError } = require("../utils/errors");
+const AppError = require("../utils/AppError");
 
 function errorHandler(error, req, res, next) {
-  void next;
+  if (res.headersSent) {
+    return next(error);
+  }
 
-  if (error && error.name === "MulterError" && error.code === "LIMIT_FILE_SIZE") {
+  if (error.type === "entity.parse.failed" || error.type === "entity.too.large") {
     return res.status(400).json({
       error: "VALIDATION_ERROR",
-      message: "Photo exceeds the upload size limit.",
-      fields: { photo: "Maximum upload size exceeded" }
+      message: error.type === "entity.parse.failed"
+        ? "Request body must be valid JSON."
+        : "Request body is too large.",
+      fields: {}
     });
   }
 
-  if (error && error.name === "MulterError") {
-    return res.status(400).json({
-      error: "VALIDATION_ERROR",
-      message: "Invalid photo upload.",
-      fields: { photo: "Invalid upload" }
-    });
+  if (error instanceof AppError) {
+    const response = {
+      error: error.code,
+      message: error.message
+    };
+    if (error.fields) {
+      response.fields = error.fields;
+    }
+    return res.status(error.statusCode).json(response);
   }
 
-  const appError = error instanceof AppError
-    ? error
-    : null;
-
-  if (!appError) {
-    console.error(error);
-  }
-
-  const statusCode = appError ? appError.statusCode : 500;
-  const body = appError
-    ? {
-        error: appError.error,
-        message: appError.message
-      }
-    : {
-        error: "SERVER_ERROR",
-        message: "Unexpected server error."
-      };
-
-  if (appError && appError.fields) {
-    body.fields = appError.fields;
-  }
-
-  res.status(statusCode).json(body);
+  console.error("Unhandled API error:", error);
+  return res.status(500).json({
+    error: "SERVER_ERROR",
+    message: "Something went wrong. Please try again."
+  });
 }
 
 module.exports = errorHandler;

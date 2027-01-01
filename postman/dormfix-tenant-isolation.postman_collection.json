@@ -1,0 +1,134 @@
+{
+  "info": {
+    "name": "DormFix Tenant Isolation",
+    "description": "Set baseUrl, dormSlug, dormLogin, dormPassword and foreignRequestId. Run Tenant login before Cross-dorm request isolation; foreignRequestId must belong to a different dorm.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{managerToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000/api" },
+    { "key": "dormSlug", "value": "demo-dorm" },
+    { "key": "dormName", "value": "" },
+    { "key": "dormLogin", "value": "manager01" },
+    { "key": "dormPassword", "value": "" },
+    { "key": "managerToken", "value": "" },
+    { "key": "foreignRequestId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Public dorm branding",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/dorms/{{dormSlug}}/branding"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Branding is public and identifies the selected dorm\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  const branding = pm.response.json();",
+              "  pm.expect(branding.dormSlug).to.eql(pm.variables.get(\"dormSlug\"));",
+              "  pm.expect(branding.dormName).to.be.a(\"string\").and.not.empty;",
+              "  pm.collectionVariables.set(\"dormName\", branding.dormName);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Public dorm configuration",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/auth/config?dorm={{dormSlug}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Public configuration is selected by dorm slug\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().systemSettings.dormName).to.eql(pm.variables.get(\"dormName\"));",
+              "  pm.expect(pm.response.json().problemCategories).to.be.an(\"array\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tenant login",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"dormSlug\": \"{{dormSlug}}\",\n  \"login\": \"{{dormLogin}}\",\n  \"password\": \"{{dormPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": "{{baseUrl}}/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Login returns the selected dorm context\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  const result = pm.response.json();",
+              "  pm.expect(result.user.dormSlug).to.eql(pm.variables.get(\"dormSlug\"));",
+              "  pm.expect(result.systemSettings.dormName).to.eql(pm.variables.get(\"dormName\"));",
+              "  pm.collectionVariables.set(\"managerToken\", result.token);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Cross-dorm request isolation",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/requests/{{foreignRequestId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Another dorm's request is indistinguishable from a missing request\", function () {",
+              "  pm.response.to.have.status(404);",
+              "  pm.expect(pm.response.json().error).to.eql(\"NOT_FOUND\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
